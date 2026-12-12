@@ -529,7 +529,7 @@
   .picker-empty { padding: 22px 16px; color: var(--ink-faint); text-align: center; font-size: 0.86rem; }
 
   /* ---- Staff tool: per-row "mark for bulk route-add" checkbox + bottom action bar ---- */
-  .staff-row { display: flex; align-items: flex-start; gap: 10px; }
+  .staff-row { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
   .staff-row-check {
     flex: none;
     width: 19px;
@@ -538,6 +538,34 @@
     accent-color: var(--accent);
   }
   .staff-row-info { flex: 1 1 auto; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  /* ---- Staff tool: per-row "set follow-up action" control (added 2026-12-12) ----
+     A second line under the name/address, indented to line up with it (past the
+     checkbox's width+gap) rather than inside .staff-row-info, so clicking the select
+     doesn't also trigger selectStaffSite (that click handler lives on .staff-row-info
+     only). flex-wrap + flex-basis:100% puts it on its own line under the name/address. */
+  .staff-row-followup {
+    flex: 1 1 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-right: 29px;
+    margin-top: 4px;
+  }
+  .staff-row-action-select {
+    font-family: "Heebo", sans-serif;
+    font-size: 0.78rem;
+    color: var(--ink);
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 4px 6px;
+    max-width: 200px;
+  }
+  .staff-row-action-date {
+    font-size: 0.7rem;
+    color: var(--ink-faint);
+    white-space: nowrap;
+  }
   .staff-bulk-footer {
     flex: none;
     padding: 12px 16px;
@@ -1246,6 +1274,22 @@
   // All loaded/submitted via JSONP <script> tags rather than fetch(), same reason as
   // everywhere else in this file: sidesteps CORS regardless of the Apps Script deployment's
   // response headers.
+  // Mirrors Code.gs's/Code-Mendel.gs's FOLLOW_UP_ACTIONS exactly -- the staff tool below
+  // lets you log one of these for a customer without leaving the app. Keep this list
+  // identical in all four files (both Code.gs variants, both order form variants).
+  var FOLLOW_UP_ACTIONS = [
+    'שיחת טלפון - בלי מענה',
+    'שיחת טלפון - להתקשר במועד אחר',
+    'שיחת טלפון - קביעת הגע',
+    'שיחת טלפון - אין צורך בהזמנזה',
+    'הודעת וואסאפ - ללא מענה',
+    'הודעת וואסאפ - קביעת הגע',
+    'סגירת לקוח - החזרת מוצרים',
+    'בוצע הזמנה',
+    'ביקור - אחראי לא נמצא',
+    'ביקור- אין צורך בהזמנה'
+  ];
+
   var staffUnlocked = false;
   var staffPasscode = '';
   var staffSites = null; // null = not fetched yet, [] = fetched (possibly empty)
@@ -1446,9 +1490,74 @@
       info.appendChild(idEl);
       info.addEventListener('click', function () { selectStaffSite(s); });
 
+      var followup = document.createElement('div');
+      followup.className = 'staff-row-followup';
+      var actionSelect = document.createElement('select');
+      actionSelect.className = 'staff-row-action-select';
+      actionSelect.setAttribute('aria-label', 'פעולת מעקב עבור ' + s.companyName);
+      var blankOpt = document.createElement('option');
+      blankOpt.value = '';
+      blankOpt.textContent = 'בחירת פעולה...';
+      actionSelect.appendChild(blankOpt);
+      FOLLOW_UP_ACTIONS.forEach(function (actionText) {
+        var opt = document.createElement('option');
+        opt.value = actionText;
+        opt.textContent = actionText;
+        actionSelect.appendChild(opt);
+      });
+      actionSelect.value = s.lastAction || '';
+      var dateEl = document.createElement('span');
+      dateEl.className = 'staff-row-action-date';
+      dateEl.textContent = s.lastActionDate ? ('עודכן: ' + s.lastActionDate) : '';
+      // Stop clicks on the select/date from bubbling up to .staff-row-info's click handler
+      // (which would otherwise also attach this site to the order every time it's used).
+      followup.addEventListener('click', function (e) { e.stopPropagation(); });
+      actionSelect.addEventListener('change', function () {
+        var chosen = actionSelect.value;
+        actionSelect.disabled = true;
+        setFollowUpActionJsonp(staffPasscode, s.taxId, chosen)
+          .then(function (result) {
+            actionSelect.disabled = false;
+            if (!result || !result.ok) {
+              dateEl.textContent = 'שגיאה בשמירה';
+              return;
+            }
+            s.lastAction = chosen;
+            s.lastActionDate = result.date || '';
+            dateEl.textContent = s.lastActionDate ? ('עודכן: ' + s.lastActionDate) : '';
+          })
+          .catch(function (err) {
+            console.error('MOOV setFollowUpAction failed:', err);
+            actionSelect.disabled = false;
+            dateEl.textContent = 'שגיאת תקשורת';
+          });
+      });
+      followup.appendChild(actionSelect);
+      followup.appendChild(dateEl);
+
       row.appendChild(checkbox);
       row.appendChild(info);
+      row.appendChild(followup);
       list.appendChild(row);
+    });
+  }
+
+  function setFollowUpActionJsonp(passcode, taxId, action) {
+    return new Promise(function (resolve, reject) {
+      var cbName = 'moovSetFollowUpCb' + Date.now();
+      var script = document.createElement('script');
+      var cleanup = function () {
+        delete window[cbName];
+        script.remove();
+      };
+      window[cbName] = function (data) { cleanup(); resolve(data); };
+      script.onerror = function () { cleanup(); reject(new Error('JSONP load failed')); };
+      script.src = NOTIFY_URL + '?action=setFollowUpAction' +
+        '&passcode=' + encodeURIComponent(passcode) +
+        '&taxId=' + encodeURIComponent(taxId) +
+        '&followUpAction=' + encodeURIComponent(action) +
+        '&callback=' + cbName;
+      document.body.appendChild(script);
     });
   }
 
