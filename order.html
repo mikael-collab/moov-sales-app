@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700;800;900&family=Heebo:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 
 <style>
   :root {
@@ -528,6 +529,30 @@
   .picker-row .id { font-size: 0.76rem; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
   .picker-empty { padding: 22px 16px; color: var(--ink-faint); text-align: center; font-size: 0.86rem; }
 
+  /* ---- Staff tool: filter-row action buttons (select all / clear / map) + the "show on
+     map" overlay (added 2026-12-14) ---- */
+  .picker-filter-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .filter-action-btn {
+    font-family: "Heebo", sans-serif;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: none;
+    border-radius: 999px;
+    padding: 6px 10px;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .filter-action-btn:active { transform: scale(0.97); }
+  .picker-marked-count { font-size: 0.74rem; color: var(--ink-faint); margin-inline-start: auto; }
+  .map-sheet { max-height: 92vh; }
+  .city-map { flex: 1 1 auto; min-height: 320px; height: 58vh; }
+  .map-popup { font-family: "Heebo", sans-serif; min-width: 180px; }
+  .map-popup-name { font-weight: 700; margin-bottom: 2px; }
+  .map-popup-addr { font-size: 0.8rem; color: var(--ink-muted); margin-bottom: 6px; }
+  .map-popup-btn { display: block; width: 100%; text-align: center; margin-top: 4px; font-size: 0.76rem; padding: 6px 10px; }
+
   /* ---- Staff tool: per-row "mark for bulk route-add" checkbox + bottom action bar ---- */
   .staff-row { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
   .staff-row-check {
@@ -717,6 +742,12 @@
       <div class="picker-head picker-filters">
         <input type="text" id="pickerSearch" placeholder="סינון לפי שם עסק..." autocomplete="off">
         <input type="text" id="pickerCityFilter" placeholder="סינון לפי עיר..." autocomplete="off">
+        <div class="picker-filter-actions">
+          <button type="button" class="filter-action-btn" id="pickerSelectAllBtn">סימון הכל (לפי הסינון)</button>
+          <button type="button" class="filter-action-btn" id="pickerClearMarksBtn">ניקוי סימון</button>
+          <button type="button" class="filter-action-btn" id="pickerShowMapBtn">הצגה על מפה (לפי העיר)</button>
+          <span class="picker-marked-count" id="pickerMarkedCount"></span>
+        </div>
       </div>
       <div class="picker-list" id="pickerList"></div>
       <div class="staff-bulk-footer">
@@ -760,6 +791,18 @@
   </div>
 </div>
 
+<div class="picker-overlay map-overlay" id="mapOverlay" hidden>
+  <div class="picker-sheet map-sheet" role="dialog" aria-modal="true" aria-labelledby="mapTitle">
+    <div class="picker-head">
+      <h3 id="mapTitle">לקוחות על המפה</h3>
+      <p class="nc-status" id="mapStatus" hidden></p>
+    </div>
+    <div id="cityMapEl" class="city-map"></div>
+    <button type="button" class="picker-close" id="mapCloseBtn">סגירה</button>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 (function () {
   var WHATSAPP_NUMBER = '972545600265';
@@ -1275,6 +1318,8 @@
   // lets you log one of these for a customer without leaving the app. Keep this list
   // identical in all four files (both Code.gs variants, both order form variants).
   var FOLLOW_UP_ACTIONS = [
+    'ביקור - אחראי לא נמצא',
+    'ביקור- אין צורך בהזמנה',
     'שיחת טלפון - בלי מענה',
     'שיחת טלפון - להתקשר במועד אחר',
     'שיחת טלפון - קביעת הגע',
@@ -1282,18 +1327,30 @@
     'הודעת וואסאפ - ללא מענה',
     'הודעת וואסאפ - קביעת הגע',
     'סגירת לקוח - החזרת מוצרים',
-    'בוצע הזמנה',
-    'ביקור - אחראי לא נמצא',
-    'ביקור- אין צורך בהזמנה'
+    'בוצע הזמנה'
   ];
 
   var staffUnlocked = false;
   var staffPasscode = '';
   var staffSites = null; // null = not fetched yet, [] = fetched (possibly empty)
   var markedSites = {}; // siteKey(site) -> site, for the ones checked for bulk "add as visits"
+  var lastRenderedMatches = []; // the currently name/city-filtered sites from the last
+                                 // renderStaffList call -- what "select all" (below) marks
+  var cityMapInstance = null; // Leaflet map instance for the "show on map" view, created once
+  var cityMapMarkersLayer = null;
 
   function siteKey(site) {
     return (site.taxId || '') + '|' + (site.street || '') + '|' + (site.city || '');
+  }
+
+  // Small "N selected" readout next to the filter-action buttons below, so marking several
+  // sites at once (via "select all" or the map's per-marker mark button) has visible
+  // feedback -- otherwise there'd be no sign anything happened until opening the bulk footer.
+  function updateMarkedCountDisplay() {
+    var el = document.getElementById('pickerMarkedCount');
+    if (!el) return;
+    var n = Object.keys(markedSites).length;
+    el.textContent = n > 0 ? (n + ' מסומנים') : '';
   }
 
   // staffVisitDate is a native <input type="date"> (a real calendar picker), whose value is
@@ -1345,6 +1402,150 @@
         '&callback=' + cbName;
       document.body.appendChild(script);
     });
+  }
+
+  function geocodeCityCustomersJsonp(passcode, city) {
+    return new Promise(function (resolve, reject) {
+      var cbName = 'moovCityGeoCb' + Date.now();
+      var script = document.createElement('script');
+      var cleanup = function () {
+        delete window[cbName];
+        script.remove();
+      };
+      window[cbName] = function (data) { cleanup(); resolve(data); };
+      script.onerror = function () { cleanup(); reject(new Error('JSONP load failed')); };
+      script.src = NOTIFY_URL + '?action=geocodeCityCustomers' +
+        '&passcode=' + encodeURIComponent(passcode) +
+        '&city=' + encodeURIComponent(city) +
+        '&callback=' + cbName;
+      document.body.appendChild(script);
+    });
+  }
+
+  // "Show on map" (added 2026-12-14) -- type a city into the existing city filter box, then
+  // this geocodes every matching customer (via the new geocodeCityCustomers backend action,
+  // which reuses Route Plan's own geocoder + Geocode Cache) and drops a pin per customer on a
+  // Leaflet/OpenStreetMap map -- no API key needed, unlike Google's JS Maps SDK, which this
+  // form has never otherwise depended on. A pin's "choose for order" button behaves exactly
+  // like tapping the row in the plain list; its "mark for route" button toggles the very same
+  // markedSites bulk-selection the list's checkboxes and "select all" button use, so pins and
+  // list rows always stay in agreement no matter which view was used to mark something.
+  function ensureCityMapInitialized() {
+    if (cityMapInstance) {
+      // The map container sits inside an overlay that was display:none while closed, which
+      // confuses Leaflet's internal size cache -- nudge it once it's visible again.
+      setTimeout(function () { cityMapInstance.invalidateSize(); }, 60);
+      return;
+    }
+    cityMapInstance = L.map('cityMapEl');
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+    }).addTo(cityMapInstance);
+    cityMapMarkersLayer = L.layerGroup().addTo(cityMapInstance);
+    cityMapInstance.setView([31.7683, 35.2137], 8); // rough Israel-wide default before markers load
+  }
+
+  function buildMapPopup(site) {
+    var wrap = document.createElement('div');
+    wrap.className = 'map-popup';
+    var nameEl = document.createElement('div');
+    nameEl.className = 'map-popup-name';
+    nameEl.textContent = site.companyName;
+    var addrEl = document.createElement('div');
+    addrEl.className = 'map-popup-addr';
+    addrEl.textContent = [site.street, site.city].filter(Boolean).join(', ');
+    wrap.appendChild(nameEl);
+    wrap.appendChild(addrEl);
+
+    var chooseBtn = document.createElement('button');
+    chooseBtn.type = 'button';
+    chooseBtn.className = 'pick-btn map-popup-btn';
+    chooseBtn.textContent = 'בחירת לקוח זה להזמנה';
+    chooseBtn.addEventListener('click', function () {
+      closeCityMap();
+      selectStaffSite(site);
+    });
+    wrap.appendChild(chooseBtn);
+
+    var markBtn = document.createElement('button');
+    markBtn.type = 'button';
+    markBtn.className = 'pick-btn map-popup-btn map-popup-mark';
+    var refreshMarkLabel = function () {
+      markBtn.textContent = markedSites[siteKey(site)] ? '✓ מסומן למסלול (לחיצה לביטול)' : 'סימון למסלול';
+    };
+    refreshMarkLabel();
+    markBtn.addEventListener('click', function () {
+      if (markedSites[siteKey(site)]) delete markedSites[siteKey(site)];
+      else markedSites[siteKey(site)] = site;
+      refreshMarkLabel();
+      updateMarkedCountDisplay();
+      renderStaffList(document.getElementById('pickerSearch').value, document.getElementById('pickerCityFilter').value);
+    });
+    wrap.appendChild(markBtn);
+
+    return wrap;
+  }
+
+  function renderCityMapMarkers(sites, total, truncated) {
+    cityMapMarkersLayer.clearLayers();
+    var status = document.getElementById('mapStatus');
+    var located = sites.filter(function (s) { return s.lat != null && s.lng != null; });
+    var unlocated = sites.filter(function (s) { return s.lat == null || s.lng == null; });
+
+    located.forEach(function (s) {
+      L.marker([s.lat, s.lng]).addTo(cityMapMarkersLayer).bindPopup(buildMapPopup(s));
+    });
+
+    if (located.length > 0) {
+      cityMapInstance.fitBounds(
+        L.latLngBounds(located.map(function (s) { return [s.lat, s.lng]; })),
+        { padding: [30, 30], maxZoom: 16 }
+      );
+    }
+
+    var parts = [located.length + ' מתוך ' + total + ' לקוחות אותרו על המפה'];
+    if (unlocated.length > 0) {
+      parts.push(unlocated.length + ' כתובות לא אותרו: ' + unlocated.map(function (s) { return s.companyName; }).join(', '));
+    }
+    if (truncated) parts.push('מוצגים 200 הלקוחות הראשונים התואמים בלבד');
+    status.textContent = parts.join(' • ');
+    status.className = located.length > 0 ? 'nc-status success' : 'nc-status error';
+    status.removeAttribute('hidden');
+  }
+
+  function openCityMap() {
+    var city = document.getElementById('pickerCityFilter').value.trim();
+    if (!city) {
+      alert('יש להקליד שם עיר בשדה "סינון לפי עיר" קודם');
+      return;
+    }
+    document.getElementById('mapTitle').textContent = 'לקוחות ב' + city;
+    document.getElementById('mapOverlay').removeAttribute('hidden');
+    ensureCityMapInitialized();
+    var status = document.getElementById('mapStatus');
+    status.textContent = 'טוען מיקומים...';
+    status.className = 'nc-status';
+    status.removeAttribute('hidden');
+
+    geocodeCityCustomersJsonp(staffPasscode, city)
+      .then(function (result) {
+        if (!result || !result.ok) {
+          status.textContent = 'שגיאה: ' + ((result && result.error) || 'לא ידועה');
+          status.className = 'nc-status error';
+          return;
+        }
+        renderCityMapMarkers(result.sites || [], result.total || 0, result.truncated);
+      })
+      .catch(function (err) {
+        console.error('MOOV geocodeCityCustomers failed:', err);
+        status.textContent = 'שגיאת תקשורת, נסו שוב';
+        status.className = 'nc-status error';
+      });
+  }
+
+  function closeCityMap() {
+    document.getElementById('mapOverlay').setAttribute('hidden', '');
   }
 
   function openCustomerPicker() {
@@ -1448,6 +1649,10 @@
       var cityOk = !cityTerm || (s.city || '').toLowerCase().indexOf(cityTerm) !== -1;
       return nameOk && cityOk;
     });
+    // Kept for "select all" (pickerSelectAllBtn below) -- marks every currently-filtered
+    // site, not just the up-to-200 actually rendered a few lines down.
+    lastRenderedMatches = matches;
+    updateMarkedCountDisplay();
 
     if (matches.length === 0) {
       var emptyEl = document.createElement('p');
@@ -1471,6 +1676,7 @@
       checkbox.addEventListener('change', function () {
         if (checkbox.checked) markedSites[siteKey(s)] = s;
         else delete markedSites[siteKey(s)];
+        updateMarkedCountDisplay();
       });
 
       var info = document.createElement('div');
@@ -1620,6 +1826,7 @@
         status.textContent = 'נוספו ' + result.added + ' ביקורים לתאריך ' + dateStr;
         status.className = 'nc-status success';
         markedSites = {};
+        updateMarkedCountDisplay();
         renderStaffList(document.getElementById('pickerSearch').value, document.getElementById('pickerCityFilter').value);
       })
       .catch(function (err) {
@@ -1645,6 +1852,21 @@
     });
     document.getElementById('pickerCityFilter').addEventListener('input', function (e) {
       renderStaffList(document.getElementById('pickerSearch').value, e.target.value);
+    });
+    document.getElementById('pickerSelectAllBtn').addEventListener('click', function () {
+      lastRenderedMatches.forEach(function (s) { markedSites[siteKey(s)] = s; });
+      updateMarkedCountDisplay();
+      renderStaffList(document.getElementById('pickerSearch').value, document.getElementById('pickerCityFilter').value);
+    });
+    document.getElementById('pickerClearMarksBtn').addEventListener('click', function () {
+      markedSites = {};
+      updateMarkedCountDisplay();
+      renderStaffList(document.getElementById('pickerSearch').value, document.getElementById('pickerCityFilter').value);
+    });
+    document.getElementById('pickerShowMapBtn').addEventListener('click', openCityMap);
+    document.getElementById('mapCloseBtn').addEventListener('click', closeCityMap);
+    document.getElementById('mapOverlay').addEventListener('click', function (e) {
+      if (e.target === this) closeCityMap(); // tapping the dark backdrop closes it, same as the main picker
     });
     document.getElementById('staffAddVisitsBtn').addEventListener('click', submitStaffVisits);
     // Typing a ת"ז/ח"פ by hand after having picked a customer makes the "selected" note
