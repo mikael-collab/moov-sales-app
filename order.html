@@ -546,6 +546,7 @@
   .staff-row-followup {
     flex: 1 1 100%;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     margin-right: 29px;
@@ -1505,6 +1506,13 @@
       var dateEl = document.createElement('span');
       dateEl.className = 'staff-row-action-date';
       dateEl.textContent = s.lastActionDate ? ('עודכן: ' + s.lastActionDate) : '';
+      // "Last Order" (added 2026-12-14) -- static, not editable here; sourced straight from
+      // the address list's own Date column via listCustomerSitesForStaffTool's lastOrderDate
+      // field (see Code.gs/Code-Mendel.gs), not computed from Orders Log the way
+      // lastActionDate's "Last Visit Date" sibling in Follow-ups is.
+      var lastOrderEl = document.createElement('span');
+      lastOrderEl.className = 'staff-row-action-date';
+      lastOrderEl.textContent = s.lastOrderDate ? ('הזמנה אחרונה: ' + s.lastOrderDate) : '';
       // Stop clicks on the select/date from bubbling up to .staff-row-info's click handler
       // (which would otherwise also attach this site to the order every time it's used).
       followup.addEventListener('click', function (e) { e.stopPropagation(); });
@@ -1530,6 +1538,7 @@
       });
       followup.appendChild(actionSelect);
       followup.appendChild(dateEl);
+      followup.appendChild(lastOrderEl);
 
       row.appendChild(checkbox);
       row.appendChild(info);
