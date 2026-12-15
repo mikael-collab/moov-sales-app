@@ -178,7 +178,7 @@ textarea.finput{resize:vertical;min-height:65px;font-size:14px;line-height:1.5;}
 .step-txt{font-size:13px;color:#444;line-height:1.5;flex:1;}
 ::-webkit-scrollbar{width:3px;}
 ::-webkit-scrollbar-thumb{background:rgba(0,0,0,.15);border-radius:3px;}
-.toast{position:fixed;bottom:80px;left:50%;transform:translateX(-50%);max-width:360px;width:calc(100% - 32px);padding:13px 16px;border-radius:12px;font-size:14px;font-weight:600;text-align:center;z-index:999;box-shadow:0 4px 20px rgba(0,0,0,.3);animation:slideUp .2s ease;}
+.toast{position:fixed;bottom:80px;left:50%;transform:translateX(-50%);max-width:360px;width:calc(100% - 32px);padding:13px 16px;border-radius:12px;font-size:14px;font-weight:600;text-align:center;z-index:9500;box-shadow:0 4px 20px rgba(0,0,0,.3);animation:slideUp .2s ease;}
 .toast.err{background:#c62828;color:#fff;}
 .toast.ok{background:#1e8e3e;color:#fff;}
 @keyframes slideUp{from{opacity:0;bottom:60px}to{opacity:1;bottom:80px}}
@@ -218,7 +218,7 @@ textarea.finput{resize:vertical;min-height:65px;font-size:14px;line-height:1.5;}
 <script>
 // ── Config ──
 const STORAGE_KEY='moov_url_v6';
-const APP_VERSION = 'v6.66'; // bump this every frontend deploy to confirm cache is cleared
+const APP_VERSION = 'v6.67'; // bump this every frontend deploy to confirm cache is cleared
 const VAT=0.18;
 // Strips invisible Unicode control/bidi characters (RTL/LTR marks, zero-width, BOM) + non-digit/dash chars.
 // Prevents corrupted ID׺ from copy-paste (shows as right-aligned instead of left-aligned in the sheet)
@@ -1457,7 +1457,7 @@ function renderSettings() {
       <div class="srow"><span class="slabel">נקה חיבור</span><button class="sbtn red" onclick="clearUrl()">🗑 נקה</button></div>
     </div>`;
   }
-  h += `<div style="text-align:center;margin-top:14px;font-size:11px;color:#ccc">MOOV Sales App v6.66</div></div>`;
+  h += `<div style="text-align:center;margin-top:14px;font-size:11px;color:#ccc">MOOV Sales App v6.67</div></div>`;
   return h;
 }
 
@@ -1956,6 +1956,8 @@ function renderInvForm(isTax) {
         oninput="uf('iForm','${COLS.invNotes}',this.value)">${esc(f[COLS.invNotes] || '')}</textarea>
     </div>`;
   }
+
+  h += signSectionHtml(color);
 
   const validErr = isTax ? taxFormErrors() : invoiceFormErrors();
   const btnDisabled = S.saving || !!validErr;
@@ -3926,6 +3928,463 @@ function showAlert(title, text, onClose) {
   };
 }
 
+// ═══════════════════════════════════════════════════════════════════
+// ✍️ Customer signature document (חתימת לקוח)
+// Creates a separate A4 PDF (logo + items + customer name + signature + today's date)
+// BEFORE the invoice number exists, so it is identified by a unique reference (SG-…).
+// The PDF is built entirely in the browser (canvas → JPEG → minimal PDF writer),
+// so it works offline and needs no external library. It is saved to the Downloads folder.
+// ═══════════════════════════════════════════════════════════════════
+const SIGN_LOGO_URI = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMzQuMzEgMzEuODEiIHdpZHRoPSIxMzQzLjEiIGhlaWdodD0iMzE4LjA5OTk5OTk5OTk5OTk3Ij48cGF0aCBmaWxsPSIjMjQyZDQzIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiIGQ9Ik0wLjI1IDEuMCBMMC4wIDEuNDQgTDAuMCAzMC41NiBMMC4xOSAzMS4xMiBMMC42OSAzMS41IEwxLjI1IDMxLjYyIEw0Ljc1IDMxLjYyIEw1LjE5IDMxLjUgTDUuNjIgMzEuMDYgTDUuNzUgMzAuNjIgTDUuNjkgMTcuNDQgTDYuMDYgMTYuNjIgTDYuNjIgMTYuNjkgTDcuMzEgMTcuMzEgTDEzLjgxIDI1LjU2IEwxNC4zOCAyNi4wNiBMMTUuMCAyNi4xOSBMMTUuNzUgMjUuNjIgTDIzLjAgMTYuNDQgTDIzLjUgMTYuMzEgTDIzLjg4IDE2LjU2IEwyNC4wNiAxNy4xMiBMMjQuMDYgMzAuODggTDI0LjQ0IDMxLjM4IEwyNS4yNSAzMS42MiBMMjguNjkgMzEuNjIgTDI5LjMxIDMxLjM4IEwyOS42OSAzMC42OSBMMjkuNjkgMS41NiBMMjkuNSAxLjA2IEwyOC45NCAwLjk0IEwyOC41NiAxLjI1IEwxNi41NiAxNi41NiBMMTUuMzEgMTcuOTQgTDE0LjY5IDE4LjAgTDEzLjc1IDE3LjE5IEwxLjQ0IDEuNSBMMC43NSAxLjBaIE05OC41NiAwLjEyIEw5OC4yNSAwLjUgTDk4LjI1IDEuMDYgTDEwOC44MSAxOS41NiBMMTA5LjM4IDIwLjEyIEwxMTAuMTIgMjAuMDYgTDExMi43NSAxNS42OSBMMTEyLjk0IDE1LjA2IEwxMTIuODggMTQuNSBMMTA1LjM4IDEuMjUgTDEwNC43NSAwLjUgTDEwMy45NCAwLjA2WiBNODIuNjkgMC4wNiBMNzkuNzUgMC42MiBMNzcuMCAxLjc1IEw3NC4xMiAzLjY5IEw3MS45NCA1Ljk0IEw3MC4wNiA4LjgxIEw2OC44OCAxMS43NSBMNjguNDQgMTQuMzggTDY4LjUgMTguMTIgTDY5LjEyIDIwLjk0IEw3MC42OSAyNC4yNSBMNzEuOTQgMjYuMCBMNzQuNSAyOC41IEw3Ny4wNiAzMC4xMiBMODAuMDYgMzEuMzEgTDgzLjMxIDMxLjgxIEw4NS42OSAzMS44MSBMODguODEgMzEuMzEgTDkxLjc1IDMwLjEyIEw5NC41IDI4LjM4IEw5Ny4zOCAyNS40NCBMOTguMzggMjMuOTQgTDk5LjQ0IDIxLjgxIEwxMDAuMTkgMTkuNDQgTDEwMC41IDE3LjEyIEwxMDAuNDQgMTQuMCBMOTkuNzUgMTEuMDYgTDk4LjY5IDguNTYgTDk3LjI1IDYuMzEgTDk0LjgxIDMuNzUgTDkxLjk0IDEuODEgTDg5LjMxIDAuNjkgTDg2LjU2IDAuMTJaIE04My42OSA1LjEyIEw4NS4zOCA1LjEyIEw4Ny44OCA1LjY5IEw4OS41NiA2LjUgTDkxLjEyIDcuNjIgTDkyLjQ0IDguOTQgTDkzLjU2IDEwLjUgTDk0LjYyIDEyLjgxIEw5NS4wNiAxNS4xMiBMOTUuMDYgMTcuMCBMOTQuNSAxOS41NiBMOTMuNDQgMjEuNjIgTDkyLjM4IDIzLjAgTDkxLjAgMjQuMzEgTDg5LjY5IDI1LjI1IEw4Ny4yNSAyNi4zMSBMODUuNSAyNi42MiBMODMuMzEgMjYuNjIgTDgxLjU2IDI2LjMxIEw3OS41IDI1LjQ0IEw3Ny45NCAyNC4zOCBMNzYuNDQgMjIuOTQgTDc1LjAgMjAuODggTDc0LjA2IDE4LjQ0IEw3My43NSAxNi43NSBMNzMuODEgMTQuNjIgTDc0LjUgMTIuMTkgTDc1LjAgMTEuMDYgTDc2LjY5IDguNjkgTDc3Ljc1IDcuNjIgTDc5LjMxIDYuNSBMODEuNSA1LjVaIE00Ny4wIDAuMTIgTDQzLjk0IDAuNzUgTDQxLjU2IDEuODEgTDM4LjQ0IDMuOTQgTDM2LjgxIDUuNjIgTDM0Ljk0IDguMzEgTDMzLjgxIDEwLjc1IEwzMy4wIDE0LjM4IEwzMy4wNiAxOC4wIEwzMy44MSAyMS4xOSBMMzQuOTQgMjMuNjIgTDM3LjAgMjYuNSBMMzkuMDYgMjguNDQgTDQyLjAgMzAuMzEgTDQ0LjUgMzEuMjUgTDQ3Ljg4IDMxLjgxIEw1MC4zOCAzMS44MSBMNTMuNDQgMzEuMzEgTDU2LjE5IDMwLjI1IEw1OS4xOSAyOC4zMSBMNjEuNSAyNi4wNiBMNjMuMzEgMjMuMzggTDY0LjUgMjAuNjIgTDY1LjA2IDE3LjQ0IEw2NS4wNiAxNC4zOCBMNjQuNSAxMS4zOCBMNjMuMzggOC42OSBMNjEuNTYgNS45NCBMNTkuMjUgMy42MiBMNTYuNzUgMS45NCBMNTQuMTIgMC43NSBMNTAuNTYgMC4wNlogTTQ4Ljc1IDUuMDYgTDUwLjc1IDUuMjUgTDUyLjY5IDUuNzUgTDU0LjI1IDYuNTYgTDU2LjEyIDcuOTQgTDU3LjUgOS41IEw1OC42MiAxMS4zMSBMNTkuMzggMTMuMjUgTDU5Ljc1IDE1LjY5IEw1OS42MiAxNy42MiBMNTkuMjUgMTkuMDYgTDU4LjQ0IDIxLjAgTDU3LjA2IDIyLjk0IEw1NS42MiAyNC4zMSBMNTQuMDYgMjUuMzggTDUyLjA2IDI2LjI1IEw1MC4zMSAyNi42MiBMNDcuOTQgMjYuNjIgTDQ2LjI1IDI2LjMxIEw0NC4yNSAyNS41IEw0Mi4zMSAyNC4xOSBMNDAuOTQgMjIuODEgTDM5Ljc1IDIxLjEyIEwzOC44MSAxOS4wIEwzOC40NCAxNy4wNiBMMzguNDQgMTQuOTQgTDM4Ljc1IDEzLjE5IEwzOS44MSAxMC42OSBMNDEuMCA5LjAgTDQyLjMxIDcuNjkgTDQzLjk0IDYuNSBMNDUuOTQgNS41NlogTTEzMy45NCAwLjEyIEwxMjguOTQgMC4wIEwxMjguMDYgMC4yNSBMMTI3LjUgMC43NSBMMTEyLjg4IDI1LjUgTDExMi44OCAyNi40NCBMMTE1LjEyIDMwLjMxIEwxMTUuODggMzEuMTkgTDExNi40NCAzMS4xOSBMMTE3LjAgMzAuNTYgTDEzNC4wIDEuNjIgTDEzNC4zMSAwLjc1WiIvPjwvc3ZnPg==';
+const SIGN_COMPANY = {
+  name: 'מוב אינוביישנז בע"מ',
+  lines: ['ח"פ: 517068565', 'moov@aadt.co.il', '0555695231', 'נחל מיכה 13, בית שמש 9909423'],
+};
+// Wording above the signature. {TOTAL} is replaced with the invoice total incl. VAT.
+const SIGN_DECL = 'אני החתום מטה מאשר כי קיבלתי את המוצרים המפורטים במסמך זה, בסכום כולל של {TOTAL} (כולל מע"מ). מסמך זה מהווה אישור קבלה בלבד ואינו חשבונית מס; חשבונית המס תונפק בנפרד.';
+const SIGN_FONT = '"Heebo","Arial Hebrew",Arial,sans-serif';
+const SIGN_INK = '#0f1c3f';
+let _sign = null;
+
+// ── Snapshot of the invoice form at the moment the signature screen is opened ──
+function signSnapshot() {
+  const f = S.iForm;
+  const calc = calcInv(f);
+  const price = parseFloat(f[COLS.price]) || 0;
+  const disc = parseFloat(f[COLS.discount]) || 0;
+  const custId = (f[COLS.docCustId] || '').trim();
+  const cust = S.customers.find(c => (c[COLS.custId] || '').trim() === custId);
+  const custName = (f[COLS.docCustName] || (cust && (cust[COLS.custBiz] || cust[COLS.custName])) || '').trim();
+  const items = PRODS
+    .map(p => ({ p, qty: parseInt(f[p.qk]) || 0 }))
+    .filter(x => x.qty > 0)
+    .map(x => ({ name: x.p.heb + ' - ' + x.p.short + ' mg', qty: x.qty, price, total: x.qty * price }));
+  const gross = price * calc.totalQty;
+  const net = gross * (1 - disc / 100);
+  const vat = net * VAT;
+  const withVat = net + vat;
+  const rounded = Math.round(withVat);
+  return { custId, custName, items, totalQty: calc.totalQty, price, disc, gross, net, vat, withVat, rounded, rounding: rounded - withVat };
+}
+
+// ── Entry point from the invoice form button ──
+function openSignModal() {
+  const err = invoiceFormErrors();
+  if (err) { showToast('❌ ' + err, 'err'); return; }
+  _sign = { snap: signSnapshot(), strokes: [], cur: null, name: '', busy: false, blob: null, filename: '' };
+  const old = document.getElementById('sign-modal'); if (old) old.remove();
+  const m = document.createElement('div');
+  m.id = 'sign-modal';
+  m.setAttribute('dir', 'rtl');
+  m.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:9000;background:#f0f0f0;overflow-y:auto;-webkit-overflow-scrolling:touch;font-family:inherit;';
+  m.innerHTML = signModalHtml();
+  document.body.appendChild(m);
+  signInitPad();
+}
+function closeSignModal() {
+  const m = document.getElementById('sign-modal'); if (m) m.remove();
+  _sign = null;
+}
+
+function signModalHtml() {
+  const color = tc(); const s = _sign.snap;
+  const money = n => '₪' + Math.round(n).toLocaleString('he-IL');
+  let rows = s.items.map(it => `<div style="display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid #f0f0f0;font-size:13px">
+      <span>${esc(it.name)}</span><span style="font-weight:700;white-space:nowrap">× ${it.qty}</span></div>`).join('');
+  return `<div style="max-width:520px;margin:0 auto;padding-bottom:30px">
+    <div style="background:${color};color:#fff;padding:14px 16px;display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;z-index:2">
+      <div style="font-size:17px;font-weight:700">✍️ חתימת לקוח</div>
+      <button type="button" onclick="closeSignModal()" style="background:rgba(255,255,255,.2);border:none;color:#fff;border-radius:8px;padding:6px 12px;font-size:14px;font-family:inherit;cursor:pointer">✕ סגור</button>
+    </div>
+    <div id="sign-body" style="padding:14px 14px 0">
+      <div style="background:#fff;border-radius:12px;padding:12px 14px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.08)">
+        <div style="font-size:15px;font-weight:700">${esc(s.custName || s.custId)}</div>
+        <div style="font-size:11px;color:#888;margin-bottom:8px">${esc(s.custId)} · ${esc(tod())}</div>
+        ${rows}
+        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:10px">
+          <span style="font-size:12px;color:#666">${s.totalQty} יח' · סה"כ כולל מע"מ</span>
+          <span style="font-size:20px;font-weight:800;color:${color}">${money(s.rounded)}</span>
+        </div>
+      </div>
+      <div style="font-size:12px;color:#666;margin:0 2px 8px;line-height:1.5">הלקוח מתבקש להזין שם מלא ולחתום באצבע. המסמך יסומן באסמכתא ייחודית (מספר החשבונית טרם הונפק).</div>
+      <div class="field" style="margin-bottom:12px"><label>שם החותם (מלא) *</label>
+        <input type="text" id="sign-name" class="finput" autocomplete="off" placeholder="שם מלא של הלקוח"
+          oninput="_sign.name=this.value;signUpdateBtn()">
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+        <label style="font-size:12px;font-weight:600;color:#555">חתימה *</label>
+        <button type="button" onclick="signClear()" style="background:none;border:1px solid #ccc;border-radius:8px;padding:4px 12px;font-size:12px;font-family:inherit;color:#555;cursor:pointer">🗑 נקה</button>
+      </div>
+      <div id="sign-pad-wrap" style="background:#fff;border:2px dashed #b0b0b0;border-radius:12px;overflow:hidden;line-height:0">
+        <canvas id="sign-pad" style="touch-action:none;display:block;cursor:crosshair"></canvas>
+      </div>
+      <button type="button" id="sign-go" onclick="signGenerate()" disabled
+        style="width:100%;margin-top:16px;padding:14px;border:none;border-radius:10px;font-size:16px;font-weight:700;font-family:inherit;background:#ccc;color:#fff;cursor:default">
+        📄 הפק מסמך PDF</button>
+      <div style="text-align:center;font-size:11px;color:#999;margin-top:8px">המסמך יישמר בתיקיית ההורדות בטלפון</div>
+    </div>
+  </div>`;
+}
+
+// ── Signature pad ──
+function signInitPad() {
+  const cv = document.getElementById('sign-pad'); if (!cv) return;
+  const wrap = document.getElementById('sign-pad-wrap');
+  const w = Math.max(240, Math.floor(wrap.clientWidth));
+  const h = Math.round(w * 0.4);
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  cv.style.width = w + 'px'; cv.style.height = h + 'px';
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  _sign.padW = w; _sign.padH = h; _sign.dpr = dpr;
+  const pos = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.width }; };
+  cv.onpointerdown = e => {
+    if (!_sign || _sign.busy) return;
+    e.preventDefault();
+    try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+    _sign.cur = [pos(e)]; _sign.strokes.push(_sign.cur);
+    signRedraw(); signUpdateBtn();
+  };
+  cv.onpointermove = e => {
+    if (!_sign || !_sign.cur) return;
+    e.preventDefault();
+    const evs = (e.getCoalescedEvents && e.getCoalescedEvents()) || [];
+    (evs.length ? evs : [e]).forEach(ev => _sign.cur.push(pos(ev)));
+    signRedraw();
+  };
+  const end = e => { if (!_sign || !_sign.cur) return; _sign.cur = null; signRedraw(); signUpdateBtn(); };
+  cv.onpointerup = end; cv.onpointercancel = end; cv.onpointerleave = end;
+  signRedraw();
+}
+function signRedraw() {
+  const cv = document.getElementById('sign-pad'); if (!cv || !_sign) return;
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(_sign.dpr, 0, 0, _sign.dpr, 0, 0);
+  ctx.clearRect(0, 0, _sign.padW, _sign.padH);
+  // faint signing line + "X"
+  ctx.strokeStyle = '#d5d5d5'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(18, _sign.padH * 0.78); ctx.lineTo(_sign.padW - 18, _sign.padH * 0.78); ctx.stroke();
+  if (!_sign.strokes.length) {
+    ctx.fillStyle = '#c4c4c4'; ctx.font = `600 15px ${SIGN_FONT}`; ctx.textAlign = 'center';
+    ctx.direction = 'rtl'; ctx.fillText('חתום כאן', _sign.padW / 2, _sign.padH * 0.5);
+  }
+  signDrawStrokes(ctx, _sign.strokes, 0, 0, _sign.padW);
+}
+function signDrawStrokes(ctx, strokes, ox, oy, scale) {
+  ctx.save();
+  ctx.strokeStyle = SIGN_INK; ctx.fillStyle = SIGN_INK;
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.lineWidth = Math.max(2, scale * 0.009);
+  strokes.forEach(s => {
+    if (!s.length) return;
+    const P = s.map(p => ({ x: ox + p.x * scale, y: oy + p.y * scale }));
+    if (P.length < 3) {
+      ctx.beginPath(); ctx.arc(P[0].x, P[0].y, ctx.lineWidth / 2, 0, Math.PI * 2); ctx.fill();
+      if (P.length === 2) { ctx.beginPath(); ctx.moveTo(P[0].x, P[0].y); ctx.lineTo(P[1].x, P[1].y); ctx.stroke(); }
+      return;
+    }
+    ctx.beginPath(); ctx.moveTo(P[0].x, P[0].y);
+    for (let i = 1; i < P.length - 1; i++) {
+      const mx = (P[i].x + P[i + 1].x) / 2, my = (P[i].y + P[i + 1].y) / 2;
+      ctx.quadraticCurveTo(P[i].x, P[i].y, mx, my);
+    }
+    ctx.lineTo(P[P.length - 1].x, P[P.length - 1].y);
+    ctx.stroke();
+  });
+  ctx.restore();
+}
+function signClear() {
+  if (!_sign || _sign.busy) return;
+  _sign.strokes = []; _sign.cur = null; signRedraw(); signUpdateBtn();
+}
+function signHasInk() {
+  if (!_sign) return false;
+  const pts = _sign.strokes.reduce((n, s) => n + s.length, 0);
+  return pts >= 6;
+}
+function signUpdateBtn() {
+  const b = document.getElementById('sign-go'); if (!b || !_sign) return;
+  const ok = _sign.name.trim().length >= 2 && signHasInk() && !_sign.busy;
+  b.disabled = !ok;
+  b.style.background = ok ? tc() : '#ccc';
+  b.style.cursor = ok ? 'pointer' : 'default';
+}
+
+// ── Document rendering (A4 @ 200 dpi) ──
+const SIGN_W = 1654, SIGN_H = 2339, SIGN_M = 110;
+function signLoadLogo() {
+  return new Promise(res => {
+    const im = new Image();
+    im.onload = () => res(im); im.onerror = () => res(null);
+    im.src = SIGN_LOGO_URI;
+  });
+}
+async function signEnsureFont() {
+  try {
+    if (!document.fonts || !document.fonts.load) return;
+    await Promise.race([
+      Promise.all([document.fonts.load(`400 30px Heebo`, 'אבג'), document.fonts.load(`700 30px Heebo`, 'אבג')]),
+      new Promise(r => setTimeout(r, 2500)),
+    ]);
+  } catch (_) {}
+}
+function signWrap(ctx, text, maxW) {
+  const words = text.split(' '); const lines = []; let cur = '';
+  words.forEach(w => {
+    const t = cur ? cur + ' ' + w : w;
+    if (cur && ctx.measureText(t).width > maxW) { lines.push(cur); cur = w; } else cur = t;
+  });
+  if (cur) lines.push(cur);
+  return lines;
+}
+// Draws one line of text. Hebrew/mixed text uses an RTL base direction (bidi handled by the browser).
+function signText(ctx, text, x, y, o) {
+  o = o || {};
+  const size = o.size || 30, weight = o.weight || 400;
+  ctx.direction = o.dir || 'rtl';
+  ctx.textAlign = o.align || 'right';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = o.color || '#1c1c1c';
+  let sz = size;
+  ctx.font = `${weight} ${sz}px ${SIGN_FONT}`;
+  if (o.maxW) { while (ctx.measureText(text).width > o.maxW && sz > 16) { sz -= 1; ctx.font = `${weight} ${sz}px ${SIGN_FONT}`; } }
+  ctx.fillText(text, x, y);
+}
+function signMoney(n) {
+  return '₪' + n.toLocaleString('he-IL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+async function signDrawDoc(snap, strokes, signerName, dateStr, ref) {
+  await signEnsureFont();
+  const logo = await signLoadLogo();
+  const W = SIGN_W, H = SIGN_H, M = SIGN_M, xR = W - M, xL = M, CW = W - 2 * M;
+  const pages = [];
+  let cv, ctx, y;
+
+  const COL_QTY = xL + 640, COL_PRICE = xL + 400, COL_TOT = xL; // centre / centre / left-aligned
+  const PROD_R = xR - 80, ROW_H = 78, FOOT = 190;
+
+  function tableHeader() {
+    signText(ctx, 'מוצר/שירות', PROD_R, y, { size: 28, weight: 700, color: '#666' });
+    signText(ctx, 'כמות', COL_QTY, y, { size: 28, weight: 700, color: '#666', align: 'center' });
+    signText(ctx, 'מחיר', COL_PRICE, y, { size: 28, weight: 700, color: '#666', align: 'center' });
+    signText(ctx, 'סה"כ', COL_TOT, y, { size: 28, weight: 700, color: '#666', align: 'left' });
+    y += 22;
+    ctx.fillStyle = '#222'; ctx.fillRect(xL, y, CW, 3);
+    y += 4;
+  }
+  function newPage(first, withTable) {
+    cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    ctx = cv.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+    pages.push(cv);
+    if (first) {
+      if (logo) { const lw = 340, lh = lw / (logo.naturalWidth / logo.naturalHeight || 4.22); ctx.drawImage(logo, (W - lw) / 2, 80, lw, lh); }
+      signText(ctx, 'אישור קבלה וחתימת לקוח', xR, 300, { size: 70, weight: 800 });
+      signText(ctx, 'תאריך: ' + dateStr, xL, 300, { size: 34, weight: 700, align: 'left' });
+      signText(ctx, 'אסמכתא: ' + ref, xR, 352, { size: 28, color: '#555' });
+      signText(ctx, 'מספר חשבונית: טרם הונפק · מסמך זה אינו חשבונית מס', xR, 392, { size: 26, color: '#888' });
+      // customer (right) + company (left-centre)
+      let cy = 500;
+      signText(ctx, 'לכבוד: ' + (snap.custName || snap.custId), xR, cy, { size: 40, weight: 700, maxW: 700 });
+      if (snap.custName) signText(ctx, 'ת.ז. / ח.פ.: ' + snap.custId, xR, cy + 54, { size: 30, color: '#444' });
+      signText(ctx, SIGN_COMPANY.name, xL + 560, cy - 4, { size: 30, weight: 700 });
+      SIGN_COMPANY.lines.forEach((ln, i) => signText(ctx, ln, xL + 560, cy + 40 + i * 40, { size: 26, color: '#444', dir: /^[\x00-\x7f]+$/.test(ln) ? 'ltr' : 'rtl' }));
+      y = 790;
+    } else {
+      if (logo) { const lw = 200, lh = lw / (logo.naturalWidth / logo.naturalHeight || 4.22); ctx.drawImage(logo, (W - lw) / 2, 70, lw, lh); }
+      signText(ctx, 'אישור קבלה וחתימת לקוח — המשך', xR, 150, { size: 34, weight: 700 });
+      signText(ctx, 'אסמכתא: ' + ref, xL, 150, { size: 26, color: '#666', align: 'left' });
+      y = 280;
+    }
+    if (withTable) tableHeader();
+  }
+  function ensure(h, withTable) { if (y + h > H - FOOT) newPage(false, !!withTable); }
+
+  newPage(true, true);
+
+  // ── item rows ──
+  snap.items.forEach((it, i) => {
+    ensure(ROW_H, true);
+    const base = y + 50;
+    signText(ctx, String(i + 1), xR, base, { size: 30, color: '#555' });
+    signText(ctx, it.name, PROD_R, base, { size: 32, maxW: PROD_R - (xL + 800) });
+    signText(ctx, String(it.qty), COL_QTY, base, { size: 32, align: 'center', dir: 'ltr' });
+    signText(ctx, '₪' + it.price.toLocaleString('he-IL', { maximumFractionDigits: 2 }), COL_PRICE, base, { size: 32, align: 'center' });
+    signText(ctx, '₪' + it.total.toLocaleString('he-IL', { maximumFractionDigits: 2 }), COL_TOT, base, { size: 32, align: 'left' });
+    y += ROW_H;
+    ctx.fillStyle = '#e6e6e6'; ctx.fillRect(xL, y - 6, CW, 2);
+  });
+
+  // ── totals ──
+  const trows = [];
+  if (snap.disc > 0) {
+    trows.push(['סה"כ לפני הנחה', signMoney(snap.gross)]);
+    trows.push(['הנחה ' + snap.disc + '%', '-' + signMoney(snap.gross - snap.net)]);
+  }
+  trows.push(['סה"כ ללא מע"מ', signMoney(snap.net)]);
+  trows.push(['מע"מ ' + Math.round(VAT * 100) + '%', signMoney(snap.vat)]);
+  if (Math.abs(snap.rounding) >= 0.005) trows.push(['עיגול', (snap.rounding < 0 ? '-' : '') + signMoney(Math.abs(snap.rounding))]);
+  // declaration text is measured first so totals + declaration + signature are kept on one page
+  ctx.font = `400 30px ${SIGN_FONT}`; ctx.direction = 'rtl';
+  const LRM = '\u200E';
+  const decl = SIGN_DECL.replace('{TOTAL}', LRM + '₪' + snap.rounded.toLocaleString('he-IL') + LRM);
+  const dlines = signWrap(ctx, decl, CW);
+  const totalsH = trows.length * 52 + 150;
+  const sigH = dlines.length * 46 + 70 + 16 + 260 + 20;
+  ensure(totalsH + sigH);
+  y += 24;
+  const LBL_R = xL + 700, VAL_L = xL;
+  trows.forEach(r => {
+    signText(ctx, r[0], LBL_R, y + 34, { size: 30, color: '#444' });
+    signText(ctx, r[1], VAL_L, y + 34, { size: 30, align: 'left', dir: 'ltr' });
+    y += 52;
+  });
+  y += 6;
+  ctx.fillStyle = '#222'; ctx.fillRect(xL, y, LBL_R - xL, 3); y += 54;
+  signText(ctx, 'סה"כ לתשלום', LBL_R, y, { size: 42, weight: 800 });
+  signText(ctx, '₪' + snap.rounded.toLocaleString('he-IL'), VAL_L, y, { size: 46, weight: 800, align: 'left' });
+  y += 90;
+
+  // ── declaration + signature block (kept together) ──
+  dlines.forEach((ln, i) => signText(ctx, ln, xR, y + 34 + i * 46, { size: 30, color: '#222' }));
+  y += dlines.length * 46 + 70;
+
+  const wName = 430, wSig = 640, wDate = 300, gap = (CW - wName - wSig - wDate) / 2;
+  const xName = xR - wName, xSig = xName - gap - wSig, xDate = xL;
+  const boxY = y + 16, boxH = 260;
+  // labels
+  signText(ctx, 'שם החותם', xR, y, { size: 26, weight: 700, color: '#666' });
+  signText(ctx, 'חתימה', xSig + wSig, y, { size: 26, weight: 700, color: '#666' });
+  signText(ctx, 'תאריך', xDate + wDate, y, { size: 26, weight: 700, color: '#666' });
+  // signature box
+  ctx.strokeStyle = '#999'; ctx.lineWidth = 2.5; ctx.strokeRect(xSig, boxY, wSig, boxH);
+  ctx.save(); ctx.beginPath(); ctx.rect(xSig + 2, boxY + 2, wSig - 4, boxH - 4); ctx.clip();
+  signDrawStrokes(ctx, strokes, xSig, boxY, wSig);
+  ctx.restore();
+  // name + date on their own lines
+  const lineY = boxY + boxH - 60;
+  signText(ctx, signerName, xR, lineY - 14, { size: 40, weight: 700, maxW: wName, color: SIGN_INK });
+  ctx.fillStyle = '#999'; ctx.fillRect(xName, lineY, wName, 2.5);
+  signText(ctx, dateStr, xDate + wDate, lineY - 14, { size: 40, weight: 700, dir: 'ltr', align: 'right', color: SIGN_INK });
+  ctx.fillStyle = '#999'; ctx.fillRect(xDate, lineY, wDate, 2.5);
+  y = boxY + boxH + 20;
+
+  // ── footers ──
+  pages.forEach((pg, i) => {
+    const c = pg.getContext('2d');
+    c.fillStyle = '#bbb'; c.fillRect(xL, H - 130, CW, 2);
+    signText(c, `מסמך זה הופק באפליקציית MOOV Sales · אסמכתא ${ref}`, xR, H - 80, { size: 24, color: '#777' });
+    signText(c, `עמוד ${i + 1} מתוך ${pages.length}`, xL, H - 80, { size: 24, color: '#777', align: 'left' });
+  });
+  return pages;
+}
+
+// ── Minimal PDF writer: one full-page JPEG per A4 page ──
+function signBuildPdf(canvases) {
+  const enc = new TextEncoder();
+  const chunks = []; let offset = 0;
+  const push = d => { const u = typeof d === 'string' ? enc.encode(d) : d; chunks.push(u); offset += u.length; };
+  const offs = {};
+  const begin = n => { offs[n] = offset; push(n + ' 0 obj\n'); };
+  const PW = 595.28, PH = 841.89;
+  const n = canvases.length;
+  push('%PDF-1.4\n'); push(new Uint8Array([0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A]));
+  begin(1); push('<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+  begin(2); push('<< /Type /Pages /Kids [' + canvases.map((_, i) => (3 + 3 * i) + ' 0 R').join(' ') + '] /Count ' + n + ' >>\nendobj\n');
+  canvases.forEach((cv, i) => {
+    const pn = 3 + 3 * i, cn = 4 + 3 * i, im = 5 + 3 * i;
+    const b64 = cv.toDataURL('image/jpeg', 0.92).split(',')[1];
+    const bin = atob(b64); const jpg = new Uint8Array(bin.length);
+    for (let k = 0; k < bin.length; k++) jpg[k] = bin.charCodeAt(k);
+    begin(pn); push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /XObject << /Im0 ${im} 0 R >> >> /Contents ${cn} 0 R >>\nendobj\n`);
+    const content = `q ${PW} 0 0 ${PH} 0 0 cm /Im0 Do Q`;
+    begin(cn); push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream\nendobj\n`);
+    begin(im); push(`<< /Type /XObject /Subtype /Image /Width ${cv.width} /Height ${cv.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n`);
+    push(jpg); push('\nendstream\nendobj\n');
+  });
+  const size = 3 + 3 * n; const xrefPos = offset;
+  push(`xref\n0 ${size}\n0000000000 65535 f \n`);
+  for (let i = 1; i < size; i++) push(String(offs[i]).padStart(10, '0') + ' 00000 n \n');
+  push(`trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`);
+  return new Blob(chunks, { type: 'application/pdf' });
+}
+
+function signRef(d) {
+  const p = n => String(n).padStart(2, '0');
+  return 'SG-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+}
+function signFilename(snap, ref) {
+  const safe = (snap.custName || snap.custId || 'לקוח').replace(/[^֐-׿A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 30) || 'לקוח';
+  return 'חתימת_לקוח_' + safe + '_' + ref + '.pdf';
+}
+function signDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; a.style.display = 'none';
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 60000);
+}
+
+async function signGenerate() {
+  if (!_sign || _sign.busy) return;
+  if (_sign.name.trim().length < 2 || !signHasInk()) return;
+  _sign.busy = true;
+  const b = document.getElementById('sign-go');
+  if (b) { b.disabled = true; b.textContent = '⏳ מפיק מסמך...'; b.style.background = '#999'; }
+  try {
+    const now = new Date();
+    const ref = signRef(now);
+    const pages = await signDrawDoc(_sign.snap, _sign.strokes, _sign.name.trim(), tod(), ref);
+    const blob = signBuildPdf(pages);
+    const filename = signFilename(_sign.snap, ref);
+    signDownload(blob, filename);
+    _sign.blob = blob; _sign.filename = filename; _sign.busy = false;
+    signShowDone();
+  } catch (e) {
+    if (_sign) _sign.busy = false;
+    showToast('❌ שגיאה ביצירת המסמך: ' + (e.message || e), 'err');
+    if (b) { b.textContent = '📄 הפק מסמך PDF'; signUpdateBtn(); }
+  }
+}
+function signShowDone() {
+  const body = document.getElementById('sign-body'); if (!body || !_sign) return;
+  const color = tc();
+  const canShare = !!(navigator.canShare && navigator.canShare({ files: [new File([_sign.blob], _sign.filename, { type: 'application/pdf' })] }));
+  body.innerHTML = `<div style="background:#fff;border-radius:12px;padding:22px 16px;text-align:center;box-shadow:0 1px 3px rgba(0,0,0,.08)">
+      <div style="font-size:44px">✅</div>
+      <div style="font-size:18px;font-weight:700;margin:6px 0">המסמך הופק ונשמר</div>
+      <div style="font-size:13px;color:#555;line-height:1.5">נשמר בתיקיית ההורדות בטלפון:</div>
+      <div style="font-size:12px;color:#333;direction:ltr;word-break:break-all;background:#f4f4f4;border-radius:8px;padding:8px;margin:8px 0 14px">${esc(_sign.filename)}</div>
+      <div style="display:flex;gap:8px">
+        <button type="button" onclick="signOpenPdf()" style="flex:1;padding:12px;border-radius:10px;border:2px solid ${color};background:#fff;color:${color};font-size:14px;font-weight:700;font-family:inherit;cursor:pointer">📂 פתח</button>
+        ${canShare ? `<button type="button" onclick="signSharePdf()" style="flex:1;padding:12px;border-radius:10px;border:2px solid ${color};background:#fff;color:${color};font-size:14px;font-weight:700;font-family:inherit;cursor:pointer">📤 שתף</button>` : ''}
+      </div>
+      <button type="button" onclick="closeSignModal()" style="width:100%;margin-top:10px;padding:13px;border:none;border-radius:10px;background:${color};color:#fff;font-size:15px;font-weight:700;font-family:inherit;cursor:pointer">חזרה לחשבונית</button>
+    </div>`;
+  const m = document.getElementById('sign-modal'); if (m) m.scrollTop = 0;
+}
+function signOpenPdf() {
+  if (!_sign || !_sign.blob) return;
+  const url = URL.createObjectURL(_sign.blob);
+  window.open(url, '_blank');
+  setTimeout(() => URL.revokeObjectURL(url), 120000);
+}
+async function signSharePdf() {
+  if (!_sign || !_sign.blob) return;
+  try {
+    await navigator.share({ files: [new File([_sign.blob], _sign.filename, { type: 'application/pdf' })], title: 'חתימת לקוח' });
+  } catch (_) { /* user cancelled */ }
+}
+
+// Section shown in the invoice form, just above the save button
+function signSectionHtml(color) {
+  return `<div class="fdivider"><hr><span>✍️ חתימת לקוח</span><hr></div>
+  <button type="button" id="btn-sign" onclick="openSignModal()"
+    style="width:100%;padding:13px;border-radius:10px;border:2px solid ${color};background:#fff;color:${color};font-size:15px;font-weight:700;font-family:inherit;cursor:pointer">
+    ✍️ הפק מסמך חתימה ללקוח</button>
+  <div style="font-size:11px;color:#888;margin:6px 0 16px;text-align:center">מסמך נפרד עם לוגו, פירוט המוצרים, שם וחתימת הלקוח · נשמר בתיקיית ההורדות</div>`;
+}
+
 function bindAll() {
   const si = document.getElementById('sinput');
   if (si) {
@@ -3992,6 +4451,9 @@ window.addEventListener('DOMContentLoaded', () => {
     // Always recapture FIRST with a new distinct entry, so the next back press
     // is also intercepted reliably.
     _pushAppState();
+
+    // Signature screen open → back closes it (not the whole invoice)
+    if (document.getElementById('sign-modal')) { closeSignModal(); return; }
 
     const scr = S.screen || 'list';
 
