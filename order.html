@@ -552,6 +552,9 @@
   .map-popup-name { font-weight: 700; margin-bottom: 2px; }
   .map-popup-addr { font-size: 0.8rem; color: var(--ink-muted); margin-bottom: 6px; }
   .map-popup-btn { display: block; width: 100%; text-align: center; margin-top: 4px; font-size: 0.76rem; padding: 6px 10px; }
+  .map-popup-warn { font-size: 0.74rem; color: #a0441f; background: #fdf0e4; border: 1px solid #f2c9a4; border-radius: 6px; padding: 5px 7px; margin-bottom: 6px; line-height: 1.35; }
+  .map-legend { font-size: 0.74rem; color: var(--ink-muted); margin-top: 6px; display: flex; gap: 14px; flex-wrap: wrap; }
+  .map-legend-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-inline-end: 4px; vertical-align: middle; }
 
   /* ---- Staff tool: per-row "mark for bulk route-add" checkbox + bottom action bar ---- */
   .staff-row { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
@@ -1458,6 +1461,13 @@
     wrap.appendChild(nameEl);
     wrap.appendChild(addrEl);
 
+    if (!site.confident) {
+      var warnEl = document.createElement('div');
+      warnEl.className = 'map-popup-warn';
+      warnEl.textContent = '⚠ מיקום לא ודאי — ייתכן שזו כתובת דומה בעיר אחרת. כדאי לוודא לפני הנסיעה.';
+      wrap.appendChild(warnEl);
+    }
+
     var chooseBtn = document.createElement('button');
     chooseBtn.type = 'button';
     chooseBtn.className = 'pick-btn map-popup-btn';
@@ -1492,9 +1502,18 @@
     var status = document.getElementById('mapStatus');
     var located = sites.filter(function (s) { return s.lat != null && s.lng != null; });
     var unlocated = sites.filter(function (s) { return s.lat == null || s.lng == null; });
+    var confident = located.filter(function (s) { return s.confident; });
+    var uncertain = located.filter(function (s) { return !s.confident; });
 
     located.forEach(function (s) {
-      L.marker([s.lat, s.lng]).addTo(cityMapMarkersLayer).bindPopup(buildMapPopup(s));
+      var marker = L.circleMarker([s.lat, s.lng], {
+        radius: 9,
+        weight: 2,
+        color: s.confident ? '#1f7a4d' : '#a0441f',
+        fillColor: s.confident ? '#2ecc71' : '#f0883e',
+        fillOpacity: 0.9
+      });
+      marker.addTo(cityMapMarkersLayer).bindPopup(buildMapPopup(s));
     });
 
     if (located.length > 0) {
@@ -1504,13 +1523,16 @@
       );
     }
 
-    var parts = [located.length + ' מתוך ' + total + ' לקוחות אותרו על המפה'];
+    var parts = [confident.length + ' מתוך ' + total + ' לקוחות אותרו במיקום ודאי'];
+    if (uncertain.length > 0) {
+      parts.push(uncertain.length + ' במיקום לא ודאי (כתום): ' + uncertain.map(function (s) { return s.companyName; }).join(', '));
+    }
     if (unlocated.length > 0) {
-      parts.push(unlocated.length + ' כתובות לא אותרו: ' + unlocated.map(function (s) { return s.companyName; }).join(', '));
+      parts.push(unlocated.length + ' כתובות לא אותרו כלל: ' + unlocated.map(function (s) { return s.companyName; }).join(', '));
     }
     if (truncated) parts.push('מוצגים 200 הלקוחות הראשונים התואמים בלבד');
     status.textContent = parts.join(' • ');
-    status.className = located.length > 0 ? 'nc-status success' : 'nc-status error';
+    status.className = confident.length > 0 ? 'nc-status success' : (uncertain.length > 0 ? 'nc-status' : 'nc-status error');
     status.removeAttribute('hidden');
   }
 
