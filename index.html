@@ -218,7 +218,7 @@ textarea.finput{resize:vertical;min-height:65px;font-size:14px;line-height:1.5;}
 <script>
 // ── Config ──
 const STORAGE_KEY='moov_url_v6';
-const APP_VERSION = 'v6.67'; // bump this every frontend deploy to confirm cache is cleared
+const APP_VERSION = 'v6.68'; // bump this every frontend deploy to confirm cache is cleared
 const VAT=0.18;
 // Strips invisible Unicode control/bidi characters (RTL/LTR marks, zero-width, BOM) + non-digit/dash chars.
 // Prevents corrupted ID׺ from copy-paste (shows as right-aligned instead of left-aligned in the sheet)
@@ -1457,7 +1457,7 @@ function renderSettings() {
       <div class="srow"><span class="slabel">נקה חיבור</span><button class="sbtn red" onclick="clearUrl()">🗑 נקה</button></div>
     </div>`;
   }
-  h += `<div style="text-align:center;margin-top:14px;font-size:11px;color:#ccc">MOOV Sales App v6.67</div></div>`;
+  h += `<div style="text-align:center;margin-top:14px;font-size:11px;color:#ccc">MOOV Sales App v6.68</div></div>`;
   return h;
 }
 
@@ -4313,9 +4313,12 @@ function signRef(d) {
   const p = n => String(n).padStart(2, '0');
   return 'SG-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
 }
-function signFilename(snap, ref) {
-  const safe = (snap.custName || snap.custId || 'לקוח').replace(/[^֐-׿A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 30) || 'לקוח';
-  return 'חתימת_לקוח_' + safe + '_' + ref + '.pdf';
+function signFilename(snap, ref, signer) {
+  const clean = (t, n) => (t || '').replace(/[^֐-׿A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, n);
+  const cust = clean(snap.custName, 30) || clean(snap.custId, 20) || 'לקוח';
+  const who = clean(signer, 25);
+  // customer name first, then the signer's name (skipped if identical), then the unique reference
+  return 'חתימת_לקוח_' + cust + (who && who !== cust ? '_' + who : '') + '_' + ref + '.pdf';
 }
 function signDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -4336,7 +4339,7 @@ async function signGenerate() {
     const ref = signRef(now);
     const pages = await signDrawDoc(_sign.snap, _sign.strokes, _sign.name.trim(), tod(), ref);
     const blob = signBuildPdf(pages);
-    const filename = signFilename(_sign.snap, ref);
+    const filename = signFilename(_sign.snap, ref, _sign.name.trim());
     signDownload(blob, filename);
     _sign.blob = blob; _sign.filename = filename; _sign.busy = false;
     signShowDone();
