@@ -553,6 +553,8 @@
   .map-popup-addr { font-size: 0.8rem; color: var(--ink-muted); margin-bottom: 6px; }
   .map-popup-btn { display: block; width: 100%; text-align: center; margin-top: 4px; font-size: 0.76rem; padding: 6px 10px; }
   .map-popup-warn { font-size: 0.74rem; color: #a0441f; background: #fdf0e4; border: 1px solid #f2c9a4; border-radius: 6px; padding: 5px 7px; margin-bottom: 6px; line-height: 1.35; }
+  .map-popup-action { width: 100%; margin-top: 6px; font-size: 0.78rem; padding: 5px 6px; }
+  .map-popup-action-date { display: block; font-size: 0.7rem; color: var(--ink-muted); margin-top: 3px; }
   .map-legend { font-size: 0.74rem; color: var(--ink-muted); margin-top: 6px; display: flex; gap: 14px; flex-wrap: wrap; }
   .map-legend-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-inline-end: 4px; vertical-align: middle; }
 
@@ -1467,6 +1469,47 @@
       warnEl.textContent = '⚠ מיקום לא ודאי — ייתכן שזו כתובת דומה בעיר אחרת. כדאי לוודא לפני הנסיעה.';
       wrap.appendChild(warnEl);
     }
+
+    var actionSelect = document.createElement('select');
+    actionSelect.className = 'map-popup-action';
+    actionSelect.setAttribute('aria-label', 'פעולת מעקב עבור ' + site.companyName);
+    var blankOpt = document.createElement('option');
+    blankOpt.value = '';
+    blankOpt.textContent = 'בחירת פעולה...';
+    actionSelect.appendChild(blankOpt);
+    FOLLOW_UP_ACTIONS.forEach(function (actionText) {
+      var opt = document.createElement('option');
+      opt.value = actionText;
+      opt.textContent = actionText;
+      actionSelect.appendChild(opt);
+    });
+    actionSelect.value = site.lastAction || '';
+    var actionDateEl = document.createElement('span');
+    actionDateEl.className = 'map-popup-action-date';
+    actionDateEl.textContent = site.lastActionDate ? ('עודכן: ' + site.lastActionDate) : '';
+    actionSelect.addEventListener('click', function (e) { e.stopPropagation(); });
+    actionSelect.addEventListener('change', function () {
+      var chosen = actionSelect.value;
+      actionSelect.disabled = true;
+      setFollowUpActionJsonp(staffPasscode, site.taxId, chosen)
+        .then(function (result) {
+          actionSelect.disabled = false;
+          if (!result || !result.ok) {
+            actionDateEl.textContent = 'שגיאה בשמירה';
+            return;
+          }
+          site.lastAction = chosen;
+          site.lastActionDate = result.date || '';
+          actionDateEl.textContent = site.lastActionDate ? ('עודכן: ' + site.lastActionDate) : '';
+        })
+        .catch(function (err) {
+          console.error('MOOV setFollowUpAction (map) failed:', err);
+          actionSelect.disabled = false;
+          actionDateEl.textContent = 'שגיאת תקשורת';
+        });
+    });
+    wrap.appendChild(actionSelect);
+    wrap.appendChild(actionDateEl);
 
     var chooseBtn = document.createElement('button');
     chooseBtn.type = 'button';
