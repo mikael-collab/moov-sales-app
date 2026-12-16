@@ -218,7 +218,7 @@ textarea.finput{resize:vertical;min-height:65px;font-size:14px;line-height:1.5;}
 <script>
 // ── Config ──
 const STORAGE_KEY='moov_url_v6';
-const APP_VERSION = 'v6.68'; // bump this every frontend deploy to confirm cache is cleared
+const APP_VERSION = 'v6.69'; // bump this every frontend deploy to confirm cache is cleared
 const VAT=0.18;
 // Strips invisible Unicode control/bidi characters (RTL/LTR marks, zero-width, BOM) + non-digit/dash chars.
 // Prevents corrupted ID׺ from copy-paste (shows as right-aligned instead of left-aligned in the sheet)
@@ -1457,7 +1457,7 @@ function renderSettings() {
       <div class="srow"><span class="slabel">נקה חיבור</span><button class="sbtn red" onclick="clearUrl()">🗑 נקה</button></div>
     </div>`;
   }
-  h += `<div style="text-align:center;margin-top:14px;font-size:11px;color:#ccc">MOOV Sales App v6.68</div></div>`;
+  h += `<div style="text-align:center;margin-top:14px;font-size:11px;color:#ccc">MOOV Sales App v6.69</div></div>`;
   return h;
 }
 
@@ -2709,7 +2709,16 @@ function efRtn() {
   o._custEditRow = null; o._custEditId = null;
   o._srcDnRef = '';   // reference to the source DN (num or row_N)
   o._srcDnRow = null; // _rowIndex of source DN for display
+  o._srcDnId  = '';   // Delivery note ID → written to column A of תעודות החזרה (instead of the customer ID)
   return o;
+}
+
+// Column A of a return note is the source Delivery note ID. Older rows (saved before v6.69) hold the customer ID there.
+function rtnIdLabel(d) {
+  const a = (d[COLS.docCustId]||'').trim();
+  if (!a) return '';
+  const isCust = S.customers.some(c => (c[COLS.custId]||'').trim() === a);
+  return isCust ? esc(a) : 'ת.מ. ' + esc(a);
 }
 
 function renderReturnsList() {
@@ -2756,7 +2765,7 @@ function renderReturnsList() {
       <div style="display:flex;justify-content:space-between;align-items:flex-start">
         <div>
           <div style="font-weight:700;font-size:14px">${esc(custName)}</div>
-          <div style="font-size:11px;color:#888">${esc(d[COLS.docCustId]||'')}${num ? ' | ת.ח. ' + esc(num) : ''}</div>
+          <div style="font-size:11px;color:#888">${rtnIdLabel(d)}${num ? ' | ת.ח. ' + esc(num) : ''}</div>
         </div>
         <div style="text-align:left">
           <div style="font-size:15px;font-weight:700;color:${color}">${total ? fmt(String(total)) : (totalQty ? '₪—' : '—')}</div>
@@ -2784,6 +2793,7 @@ function convertDnToReturn(rowIndex) {
   S.rtnForm[COLS.delivNotes] = 'החזרה מ' + ref;
   S.rtnForm._srcDnRef = ref;
   S.rtnForm._srcDnRow = rowIndex;
+  S.rtnForm._srcDnId  = num || (d._rowIndex ? String(d._rowIndex) : '');
   DN_PRODS.forEach(p => { S.rtnForm[p.qk] = (d[p.qk]||'').toString().trim(); });
 
   S.screen = 'new-return'; S.tab = 'returns'; S.msg = null;
@@ -2878,6 +2888,7 @@ function renderRtnBar() {
 function returnFormErrors() {
   const f = S.rtnForm;
   if (!f[COLS.docCustId]?.trim()) return '\u05dc\u05e7\u05d5\u05d7 \u05d7\u05e1\u05e8';
+  if (!(f._srcDnId||'').toString().trim()) return '\u05de\u05e1\u05e4\u05e8 \u05ea\u05e2\u05d5\u05d3\u05ea \u05de\u05e9\u05dc\u05d5\u05d7 \u05d7\u05e1\u05e8';
   if (!f[COLS.dnDate]?.trim()) return '\u05ea\u05d0\u05e8\u05d9\u05da \u05d7\u05e1\u05e8';
   if (!calcDnInv(f).totalQty) return '\u05d9\u05e9 \u05dc\u05d4\u05d6\u05d9\u05df \u05db\u05de\u05d5\u05ea \u05dc\u05d4\u05d7\u05d6\u05e8\u05d4';
   return null;
@@ -2889,10 +2900,14 @@ async function saveReturn() {
   if (err) { showToast('\u274c ' + err, 'err'); return; }
   S.saving = true; S.msg = null; render();
   const f = S.rtnForm;
-  const allowed = new Set([COLS.docCustId, COLS.dnDate, COLS.dnPrice, COLS.dnDiscount, COLS.delivNotes,
+  // Column A of תעודות החזרה = Delivery note ID (NOT the customer ID); column B = customer name
+  const allowed = new Set([COLS.dnDate, COLS.dnPrice, COLS.dnDiscount, COLS.delivNotes,
     ...DN_PRODS.map(p => p.qk)]);
   const data = {};
   allowed.forEach(k => { const v = (f[k]||'').toString().trim(); if (v) data[k] = v; });
+  data[COLS.docCustId] = (f._srcDnId||'').toString().trim();
+  const rtnCustName = (dnCustName(f) || f[COLS.docCustName] || '').toString().trim();
+  if (rtnCustName) data[COLS.docCustName] = rtnCustName;
   try {
     const res = await apiPost({ action: 'addReturn', data });
     const beforeRow = localLastRowIndex(S.returnsList);
@@ -2900,7 +2915,8 @@ async function saveReturn() {
       { skip: !!(res && res.savedRow && !res.unconfirmed) });
     S.saving = false;
     if (ok) {
-      S.returnsList.push({ ...data, _id: S.returnsList.length, _bg: '#ffffff' });
+      const rtnSavedRow = res && res.savedRow ? parseInt(res.savedRow) : null;
+      S.returnsList.push({ ...data, _id: S.returnsList.length, _bg: '#ffffff', _rowIndex: rtnSavedRow, _row: rtnSavedRow });
       S.msg = { t: 's', m: '\u05ea\u05e2\u05d5\u05d3\u05ea \u05d4\u05d4\u05d7\u05d6\u05e8\u05d4 \u05e0\u05e9\u05de\u05e8\u05d4!' };
       render();
       setTimeout(() => { S.screen = 'list'; S.rtnForm = {}; S.msg = null; setHeader(); render(); }, 1500);
